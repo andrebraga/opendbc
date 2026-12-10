@@ -555,7 +555,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     radar_3a5_3c4_msg["REL_ACCEL"] = 0
     mark_track_updated(radar_3a5_3c4_parser.parser, RADAR_3A5_3C4, RADAR_3A5_3C4.start_addr)
 
-    radar_data = RI._update([])
+    radar_data = RI._update(RI.rcp, [])
     points = radar_data.points
 
     assert len(points) == 2
@@ -579,7 +579,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
 
     radar_3a5_3c4_msg["STATE"] = 4
     radar_3a5_3c4_msg["AGE"] = 8
-    RI._update([])
+    RI._update(RI.rcp, [])
 
     assert RI.pts[("RADAR_3A5_3C4", RADAR_3A5_3C4.start_addr)].trackAge == 8
 
@@ -602,7 +602,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     msg["ONCOMING_ESR"] = 1
     mark_track_updated(parser.parser, RADAR_500_53F, RADAR_500_53F.start_addr)
 
-    point = RI._update([]).points[0]
+    point = RI._update(RI.rcp, []).points[0]
 
     assert point.motionState == 0
 
@@ -626,7 +626,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
 
     mark_track_updated(bus0_parser, RADAR_210_21F, RADAR_210_21F.start_addr, "1_")
 
-    points = RI._update({(0, RADAR_210_21F.start_addr), (2, RADAR_210_21F.start_addr)}).points
+    points = RI._update(RI.rcp, {(0, RADAR_210_21F.start_addr), (2, RADAR_210_21F.start_addr)}).points
 
     assert len(points) == 1
     assert RI.active_radar_buses[RADAR_210_21F.name] == 2
@@ -650,7 +650,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     msg["1_REL_ACCEL"] = 1.5
     mark_track_updated(parser, RADAR_210_21F, RADAR_210_21F.start_addr, "1_")
 
-    points = RI._update({(1, RADAR_210_21F.start_addr)}).points
+    points = RI._update(RI.rcp, {(1, RADAR_210_21F.start_addr)}).points
 
     assert len(points) == 1
     assert points[0].motionState == 4
@@ -669,7 +669,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     bus0_parser.cycle_timestamps.extend(range(0, 500_000_000, 50_000_000))
     bus2_parser.cycle_timestamps.extend(range(0, 500_000_000, 100_000_000))
 
-    RI._update(set())
+    RI._update(RI.rcp, set())
 
     assert RI.active_radar_buses[RADAR_3A5_3C4.name] == 0
 
@@ -687,7 +687,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     bus2_parser.cycle_timestamps.extend(range(0, 500_000_000, 50_000_000))
 
     RI.active_radar_buses[RADAR_3A5_3C4.name] = 2
-    RI._update(set())
+    RI._update(RI.rcp, set())
 
     assert RI.active_radar_buses[RADAR_3A5_3C4.name] == 0
 
@@ -701,7 +701,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     RI._discover_radar_parsers([(0, radar_messages)])
     radar_parser = get_radar_parser(RI, RADAR_235_248, 1)
     assert len(RI.radar_parsers) == 1
-    assert len(RI._update([]).points) == 0
+    assert len(RI._update(RI.rcp, []).points) == 0
 
     for addr in range(RADAR_235_248.start_addr, RADAR_235_248.end_addr + 1):
       RI.seen_radar_addrs.setdefault((RADAR_235_248.name, 1), set()).add(addr)
@@ -717,7 +717,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     msg["REL_ACCEL"] = 1.5
     mark_track_updated(radar_parser.parser, RADAR_235_248, RADAR_235_248.start_addr)
 
-    points = RI._update({(1, RADAR_235_248.start_addr)}).points
+    points = RI._update(RI.rcp, {(1, RADAR_235_248.start_addr)}).points
 
     assert len(points) == 1
     assert RI.active_radar_buses[RADAR_235_248.name] == 1
@@ -792,7 +792,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
 
     assert RI.radar_off_can
     assert RI.rcp is None
-    assert not RI._update(set()).radarTracksAvailable
+    assert not RI._update(RI.rcp, set()).radarTracksAvailable
 
     assert RI.set_radar_mode(RadarType.FULL_RADAR)
     assert CP_SP.flags & HyundaiFlagsSP.RADAR_FULL_RADAR
@@ -816,7 +816,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     msg["REL_ACCEL"] = 1.5
     mark_track_updated(radar_parser.parser, RADAR_235_248, RADAR_235_248.start_addr)
 
-    radar_data = RI._update({(1, RADAR_235_248.start_addr)})
+    radar_data = RI._update(RI.rcp, {(1, RADAR_235_248.start_addr)})
     assert len(radar_data.points) == 1
     assert radar_data.radarTracksAvailable
 
@@ -825,7 +825,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     assert RI.radar_off_can
     assert RI.rcp is None
     assert len(RI.pts) == 0
-    radar_data = RI._update(set())
+    radar_data = RI._update(RI.rcp, set())
     assert len(radar_data.points) == 0
     assert radar_data.radarTracksAvailable
 
@@ -861,7 +861,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
             msg[f"{i}SPEED"] = 2
             mark_track_updated(parser, radar_spec, radar_spec.start_addr, i)
 
-        points = RI._update([]).points
+        points = RI._update(RI.rcp, []).points
 
         assert len(points) == 2
 
