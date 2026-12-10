@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from opendbc.can import CANPacker
 from opendbc.can.dbc import DBC as DBC_PARSE
-from opendbc.car import structs
+from opendbc.car import Bus, structs
 from opendbc.car.hyundai.hyundaican import create_acc_commands
 from opendbc.car.hyundai.hyundaicanfd import create_acc_control
 from opendbc.car.hyundai.values import DBC, CAR, HyundaiFlags
@@ -63,7 +63,7 @@ class ControllerTest(unittest.TestCase):
 
   def drive(self, car, flags=HyundaiFlagsSP.LONG_TUNING, cp_flags=0):
     self.CP = CP(carFingerprint=car, flags=cp_flags)
-    self.CP_SP = CP(flags=flags)
+    self.CP_SP = structs.CarParamsSP(flags=flags)
     self.controller = LongitudinalController(self.CP, self.CP_SP)
 
   def step(self, accel, state=LongCtrlState.pid):
@@ -188,10 +188,10 @@ class TestSCC14Families(ControllerTest):
 
   def test_fixed(self):
     self.drive("HYUNDAI_CUSTIN_1ST_GEN")
-    t = self.step(-2.0)
+    t = self.step(-0.2)
     self.assertEqual((t.jerk_upper, t.jerk_lower, t.comfort_band_upper, t.comfort_band_lower), (1.0, 0.5, 0.0, 0.0))
     self.assertAlmostEqual(t.actual_accel, -0.5 * ctl.DT)
-    self.assertAlmostEqual(self.step(1.0).actual_accel, -0.5 * ctl.DT + 1.0 * ctl.DT)
+    self.assertAlmostEqual(self.step(0.5).actual_accel, -0.5 * ctl.DT + 1.0 * ctl.DT)
     self.assertTrue(t.send_scc14)
 
   def test_zeros(self):
@@ -228,8 +228,17 @@ class TestSCC14Families(ControllerTest):
     self.assertEqual((t.jerk_upper, t.jerk_lower), (1.2, 1.1))
     self.assertAlmostEqual(t.actual_accel, -0.5 - 1.1 * ctl.DT)
 
+  def test_catches_up(self):
+    for car in ("KIA_EV6", "HYUNDAI_CUSTIN_1ST_GEN"):
+      self.drive(car)
+      self.controller.accel_last = self.controller.actual_accel = -0.5
+      self.assertAlmostEqual(self.step(-1.5).jerk_lower, 1.0 / ctl.ESC_CLOSE_T_LOWER)
+      self.assertAlmostEqual(self.step(-4.0).jerk_lower, 5.0 - 2.5 * (15.0 - 5.0) / 15.0)
+      self.controller.accel_last = self.controller.actual_accel = -2.0
+      self.assertAlmostEqual(self.step(-0.2).jerk_upper, 1.8 / ctl.ESC_CLOSE_T_UPPER)
+
   def test_packed(self):
-    packer = CANPacker(DBC[CAR.KIA_NIRO_EV]['pt'])
+    packer = CANPacker(DBC[CAR.KIA_NIRO_EV][Bus.pt])
     lead = CanLeadData(0, 0.0, 0.0, False)
     for send in (True, False):
       msgs = create_acc_commands(packer, True, -2.0, 1.0, 0, lead, SimpleNamespace(leadDistanceBars=2), 20, False, False, True,
@@ -266,7 +275,7 @@ class TestCanFdBands(ControllerTest):
     self.assertEqual((t.stopping, t.comfort_band_lower), (True, 0.1))
 
   def test_packed(self):
-    packer = CANPacker(DBC[CAR.HYUNDAI_IONIQ_6]['pt'])
+    packer = CANPacker(DBC[CAR.HYUNDAI_IONIQ_6][Bus.pt])
     sigs = DBC_PARSE('hyundai_canfd_generated').addr_to_msg[0x1A0].sigs
     tuning = ctl.LongitudinalState(comfort_band_upper=0.04, comfort_band_lower=0.16)
     _, dat, _ = create_acc_control(packer, SimpleNamespace(ECAN=0), True, 0.0, -1.0, False, False, 20, SimpleNamespace(leadDistanceBars=2),
