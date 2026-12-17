@@ -1,70 +1,10 @@
 #!/usr/bin/env python3
+"""
+Copyright (c) 2021-, sunnypilot, and a number of other contributors.
 
-
-def _comment(*parts: str) -> str:
-  return " ".join(parts)
-
-
-RADAR_210_21F_MESSAGE_COMMENT = _comment(
-  "Hyundai/Kia 210-21F radar-track layout: 16 messages with two target slots per 32-byte message (32 tracks total).",
-  "Two related dialects share the same position, velocity, age, coast-age, and compressed-state core.",
-  "The detailed dialect also populates STATE, RCS, and NEW_SIGNAL_4;",
-  "the compact Tucson/Sportage/Santa Cruz dialect leaves those fields zero and uses STATE_ALT.",
-  "The dialect is independent of the logged raw bus and is not an HDA-level discriminator:",
-  "HDA2-like routes carried the sustained stream on A-CAN mapped to bus 0, while non-HDA2 routes mapped A-CAN to bus 1.",
-  "Compact targets populate per-slot NEW_SIGNAL_18/OBJECT_ID extension bytes at bytes 16 and 17;",
-  "detailed platforms usually leave them zero. Byte 18 and bits 26, 30-31, 39, 55, and 117 remained zero.",
-  "REL_LAT_SPEED has opposite sign conventions between the detailed and compact dialects.",
-  "The HKG CAN-FD checksum matched every one of 13,210,543 checked frames.",
-)
-
-RADAR_210_21F_SIGNAL_COMMENTS = (
-  ("CHECKSUM", "16-bit HKG CAN-FD checksum using the CAN address as the data ID."),
-  ("COUNTER", "8-bit transmit-cycle counter. It covers 0-255 and wraps."),
-  ("STATE_ALT", "Compressed lifecycle state: 0=empty, 1=tentative, 2=measured, 3=coasted."),
-  ("MOTION_STATE", _comment(
-    "Ground-frame target-motion class: 0=unknown, 1=stationary, 2=moving,",
-    "3=stopped, and 4=oncoming. The stopped label is independently supported by related Hyundai BN7 radar and HMVS4 object DBCs.",
-    "Values 3/4 were observed only on the compact dialect;",
-    "the detailed dialect has no dedicated oncoming value.",
-  )),
-  ("TRACK_QUALITY", _comment(
-    "Unsigned 7-bit track quality/existence score. Detailed platforms share the same lifecycle-dependent distribution",
-    "as the 3A5-3C4 layout; compact platforms use a higher calibration that falls as COAST_AGE increases.",
-    "A related Hyundai object layout defines its 7-bit quality level as reliability, validity, or probability evidence;",
-    "the raw radar scale is not confirmed to be a percentage.",
-  )),
-  ("AGE", "Per-track alive age/lifetime count, observed 0-255. It normally increments on an update and may hold."),
-  ("COAST_AGE", "Prediction age: normally 0 while measured, then increments from 1 to 15 while coasted."),
-  ("STATE", _comment(
-    "Detailed lifecycle state: 0=empty, 1/2=tentative acquisition, 3=measured, 4=coasted/predicted,",
-    "7=unresolved tentative. Values 5 and 6 were not observed; compact platforms leave this field zero.",
-  )),
-  ("RCS", _comment(
-    "Signed radar cross-section/return-strength value. Its distribution matches the 3A5-3C4 RCS field,",
-    "and distance-controlled samples consistently increase from small to passenger to large targets.",
-    "The raw unit is not calibrated; compact platforms leave it zero.",
-  )),
-  ("LONG_DIST", "Longitudinal distance from the ego radar. Empty compact slots may contain the 204.75 m endpoint sentinel."),
-  ("LAT_DIST", "Lateral position relative to the ego axis."),
-  ("REL_SPEED", "Longitudinal speed relative to ego; negative means the target is moving longitudinally slower than ego."),
-  ("NEW_SIGNAL_4", "Unknown category, observed 0-2 on detailed platforms. Compact platforms leave it zero."),
-  ("REL_LAT_SPEED", _comment(
-    "Target lateral speed relative to the ego axis at 0.01 m/s per bit.",
-    "The detailed dialect uses the decoded sign; compact platforms use the opposite sign.",
-  )),
-  ("REL_ACCEL", "Target longitudinal acceleration relative to ego acceleration at 0.05 m/s^2 per bit."),
-  ("NEW_SIGNAL_18", _comment(
-    "Unknown compact-dialect per-target status area, observed only as 0/1; its second bit remained zero.",
-    "Detailed platforms leave it zero.",
-  )),
-  ("OBJECT_ID", _comment(
-    "Strongly inferred compact-dialect persistent object identifier, observed 0-63.",
-    "It held through 99.9% of consecutive same-track updates and changed when a slot acquired a replacement target.",
-    "A related Hyundai BN7 radar DBC independently defines ObjectId as a global ID that remains constant while an object is tracked.",
-    "Detailed platforms usually leave it zero.",
-  )),
-)
+This file is part of sunnypilot and is licensed under the MIT License.
+See the LICENSE.md file in the root directory for more details.
+"""
 
 
 def generate():
@@ -108,6 +48,7 @@ BS_:
 BU_: XXX
     """)
 
+  # two tracks per message, 32 total
   for a in range(0x210, 0x210 + 16):
     parts.append(f"""
 BO_ {a} RADAR_TRACK_{a:x}: 32 RADAR
@@ -151,18 +92,5 @@ VAL_ {a} 2_MOTION_STATE 0 "UNKNOWN" 1 "STATIONARY" 2 "MOVING" 3 "STOPPED" 4 "ONC
 VAL_ {a} 1_STATE 0 "EMPTY" 1 "TENTATIVE_1" 2 "TENTATIVE_2" 3 "MEASURED" 4 "COASTED" 7 "UNRESOLVED_TENTATIVE" ;
 VAL_ {a} 2_STATE 0 "EMPTY" 1 "TENTATIVE_1" 2 "TENTATIVE_2" 3 "MEASURED" 4 "COASTED" 7 "UNRESOLVED_TENTATIVE" ;
     """)
-
-    parts.append(f'CM_ BO_ {a} "{RADAR_210_21F_MESSAGE_COMMENT}";\n')
-    for prefix in ("1_", "2_"):
-      parts.extend(
-        f'CM_ SG_ {a} {prefix}{signal} "{comment}";\n'
-        for signal, comment in RADAR_210_21F_SIGNAL_COMMENTS
-        if signal not in ("CHECKSUM", "COUNTER")
-      )
-    parts.extend(
-      f'CM_ SG_ {a} {signal} "{comment}";\n'
-      for signal, comment in RADAR_210_21F_SIGNAL_COMMENTS
-      if signal in ("CHECKSUM", "COUNTER")
-    )
 
   return {"hyundai_radar_210_21f.dbc": "".join(parts)}

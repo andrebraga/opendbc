@@ -40,3 +40,5 @@ class HyundaiFlagsSP(IntFlag):
   CCNC = 2 ** 11
   RADAR_LEAD_ONLY = 2 ** 12
   RADAR_FULL_RADAR = 2 ** 13
+  RADAR_DISABLED = 2 ** 14
+  RADAR_TRACKS = 2 ** 18

@@ -131,12 +131,18 @@ def _initialize_custom_longitudinal_tuning(CI, CP: structs.CarParams, CP_SP: str
 
 
 def _initialize_radar(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
-  if CP.brand == 'hyundai':
+  # RadarTracks: 0 disables radar points, 1 keeps the camera lead only, 2 uses the radar track layouts.
+  # Without the param (opendbc tests, direct setup) the RadarInterfaceExt detection defaults are left alone.
+  if CP.brand == 'hyundai' and "RadarTracks" in params_dict:
     radar_mode = int(params_dict.get("RadarTracks", RadarType.OFF))
+    mode_mask = (HyundaiFlagsSP.RADAR_LEAD_ONLY | HyundaiFlagsSP.RADAR_FULL_RADAR | HyundaiFlagsSP.RADAR_DISABLED).value
+    CP_SP.flags &= ~mode_mask
     if radar_mode == RadarType.LEAD_ONLY:
       CP_SP.flags |= HyundaiFlagsSP.RADAR_LEAD_ONLY.value
-    if radar_mode == RadarType.FULL_RADAR:
+    elif radar_mode == RadarType.FULL_RADAR:
       CP_SP.flags |= HyundaiFlagsSP.RADAR_FULL_RADAR.value
+    else:
+      CP_SP.flags |= HyundaiFlagsSP.RADAR_DISABLED.value
 
 
 def _initialize_coop_steering(CP: structs.CarParams, CP_SP: structs.CarParamsSP,

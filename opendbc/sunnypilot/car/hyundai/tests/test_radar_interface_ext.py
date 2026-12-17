@@ -2,10 +2,12 @@ import unittest
 
 from opendbc.testing import parameterized
 
-from opendbc.car import CanData
+from opendbc.can import CANPacker
+from opendbc.car import CanData, gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.escc import ESCC_MSG
+from opendbc.sunnypilot.car.hyundai.radar_interface_ext import LAYOUT_210, LAYOUT_3A5, radar_lat_sign
 
 ESCC_CARS = [
   (CAR.HYUNDAI_ELANTRA_2021, ESCC_MSG),
@@ -119,3 +121,198 @@ class TestRadarInterfaceExt(unittest.TestCase):
       cans = [(0, [CanData(0, b'', 0) for _ in range(5)])]
       rr = RD.update(cans)
       self.assertTrue(rr is None or len(rr.errors) > 0)
+
+
+Ecu = structs.CarParams.Ecu
+
+# radar FW as logged on the routes the allowlist was checked on
+FW_RIGHT = b'\xf1\x00NX4__               1.00 1.00 99110-N9100         '
+FW_LEFT = b'\xf1\x00CV1_ RDR -----      1.00 1.01 99110-CV000         '
+
+
+def _radar_fw(version):
+  return [structs.CarParams.CarFw(ecu=Ecu.fwdRadar, fwVersion=version, address=0x7d0, request=[b'\x22\xf1\x00'])]
+
+
+def _radar_tracks_fingerprint(layout=LAYOUT_210, size=None):
+  # LFA steering harness: A-CAN is bus 1
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[1].update({addr: size or layout.size for addr in layout.addrs})
+  return fingerprint
+
+
+class TestRadarTracks(unittest.TestCase):
+  @staticmethod
+  def _setup(car_name, fingerprint, car_fw):
+    CarInterface = interfaces[car_name]
+    CP = CarInterface.get_params(car_name, fingerprint, car_fw, False, False, False)
+    CP.carFw = car_fw
+    CP_SP = CarInterface.get_params_sp(CP, car_name, fingerprint, car_fw, False, False, False)
+    return CarInterface.RadarInterface(CP, CP_SP), CP
+
+  def test_lat_sign(self):
+    for version, sign in ((FW_RIGHT, -1.0), (b'\xf1\x00NQ5__               1.01 1.03 99110-CH000         ', -1.0),
+                          (FW_LEFT, 1.0), (b'\xf1\x00DN8_ RDR -----      1.00 1.00 99110-L1800         ', 1.0),
+                          (b'\xf1\x00JK1_ SCC FHCUP      1.00 1.02 99110-AR200         ', None)):
+      self.assertEqual(radar_lat_sign(_radar_fw(version)), sign)
+    self.assertIsNone(radar_lat_sign([]))
+
+  def test_detection(self):
+    for car_name, layout, fw in ((CAR.HYUNDAI_TUCSON_4TH_GEN, LAYOUT_210, FW_RIGHT), (CAR.KIA_EV6, LAYOUT_210, FW_LEFT),
+                                 (CAR.HYUNDAI_SONATA_2024, LAYOUT_3A5, FW_LEFT)):
+      RD, CP = self._setup(car_name, _radar_tracks_fingerprint(layout), _radar_fw(fw))
+      self.assertFalse(CP.radarUnavailable)
+      self.assertTrue(RD.use_radar_tracks, car_name)
+      self.assertEqual(RD.trigger_msg, layout.addrs[-1])
+
+  def test_ccnc_radar_scc_platform(self):
+    # ccNC cars without HDA II on a radar SCC platform get camera SCC before tracks are detected
+    fingerprint = _radar_tracks_fingerprint(LAYOUT_3A5)
+    RD, CP = self._setup(CAR.KIA_CARNIVAL_4TH_GEN, fingerprint, _radar_fw(FW_LEFT))
+    self.assertFalse(RD.use_radar_tracks)
+
+    fingerprint[2].update({0x161: 32, 0x162: 32})
+    RD, CP = self._setup(CAR.KIA_CARNIVAL_4TH_GEN, fingerprint, _radar_fw(FW_LEFT))
+    self.assertTrue(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC)
+    self.assertTrue(RD.use_radar_tracks)
+    self.assertEqual(RD.trigger_msg, LAYOUT_3A5.addrs[-1])
+
+  def test_no_detection(self):
+    # without tracks, the radar FW, or camera SCC, the car keeps its single camera lead
+    tucson = CAR.HYUNDAI_TUCSON_4TH_GEN
+    hda2 = _radar_tracks_fingerprint()
+    hda2[2][0x50] = 16
+    cases = [
+      (tucson, _radar_tracks_fingerprint(size=8), _radar_fw(FW_RIGHT)),
+      (tucson, gen_empty_fingerprint(), _radar_fw(FW_RIGHT)),
+      (tucson, _radar_tracks_fingerprint(LAYOUT_3A5), _radar_fw(FW_RIGHT)),
+      (tucson, _radar_tracks_fingerprint(), []),
+      (CAR.KIA_EV6, hda2, _radar_fw(FW_LEFT)),
+      (CAR.HYUNDAI_IONIQ_5, _radar_tracks_fingerprint(LAYOUT_3A5), _radar_fw(FW_LEFT)),
+    ]
+    for car_name, fingerprint, fw in cases:
+      RD, CP = self._setup(car_name, fingerprint, fw)
+      self.assertFalse(RD.use_radar_tracks, car_name)
+      if CP.flags & HyundaiFlags.CANFD_CAMERA_SCC:
+        self.assertEqual(RD.trigger_msg, 0x1A0)
+
+  def test_real_frame(self):
+    # HYUNDAI_TUCSON_4TH_GEN 2022 hybrid
+    addr, dat = 0x214, bytes.fromhex("8008b10a461100004af40b8f395900004500000000000000ff0f000000000000")
+    RD, _ = self._setup(CAR.HYUNDAI_TUCSON_4TH_GEN, _radar_tracks_fingerprint(), _radar_fw(FW_RIGHT))
+    RD.rcp.update([(0, [(addr, dat, 1)])])
+    msg = RD.rcp.vl[f"RADAR_TRACK_{addr:x}"]
+    self.assertEqual(msg['1_STATE_ALT'], 2)
+    self.assertEqual(msg['2_STATE_ALT'], 0)
+    self.assertAlmostEqual(msg['1_LONG_DIST'], 54.9, places=2)
+    self.assertAlmostEqual(msg['1_LAT_DIST'], 9.55, places=2)
+    self.assertAlmostEqual(msg['1_REL_SPEED'], -16.49, places=2)
+
+  def test_tracks(self):
+    for case in ((CAR.HYUNDAI_TUCSON_4TH_GEN, LAYOUT_210, FW_RIGHT, 1.5), (CAR.KIA_EV6, LAYOUT_210, FW_LEFT, -1.5),
+                 (CAR.HYUNDAI_SONATA_2024, LAYOUT_3A5, FW_LEFT, -1.5)):
+      with self.subTest(car_name=case[0]):
+        self._check_tracks(*case)
+
+  def _check_tracks(self, car_name, layout, fw, y_rel):
+    RD, _ = self._setup(car_name, _radar_tracks_fingerprint(layout), _radar_fw(fw))
+    packer = CANPacker(layout.dbc)
+    target = layout.addrs[4]
+    slot = layout.slots[-1]
+    measured, coasted = layout.valid_states
+
+    def cycle(t, state):
+      msgs = []
+      for addr in layout.addrs:
+        values = {f'{slot}{layout.state}': state, f'{slot}LONG_DIST': 30.0, f'{slot}LAT_DIST': -1.5, f'{slot}REL_SPEED': -2.0} if addr == target else {}
+        msgs.append(packer.make_can_msg(f"RADAR_TRACK_{addr:x}", 1, values))
+      return RD.update([(int(t * 1e9), msgs)])
+
+    track_ids = set()
+    for i in range(5):
+      rr = cycle(i * 0.05, measured)
+      self.assertFalse(rr.errors.canError)
+      self.assertEqual(len(rr.points), 1)
+      pt = rr.points[0]
+      self.assertAlmostEqual(pt.dRel, 30.0, places=2)
+      self.assertAlmostEqual(pt.yRel, y_rel, places=2)
+      self.assertAlmostEqual(pt.vRel, -2.0, places=2)
+      track_ids.add(pt.trackId)
+    self.assertEqual(len(track_ids), 1)
+
+    self.assertEqual(len(cycle(0.25, coasted).points), 1)
+    self.assertEqual(len(cycle(0.3, 0).points), 0)
+    self.assertNotIn(cycle(0.35, measured).points[0].trackId, track_ids)
+
+
+class TestRadarTracksCompat(unittest.TestCase):
+  # fork metadata and RadarTracks mode flags on top of the upstream layouts
+  def _setup(self, radar_tracks=2):
+    from opendbc.sunnypilot.car.interfaces import setup_interfaces
+    CarInterface = interfaces[CAR.KIA_EV6]
+    fingerprint = _radar_tracks_fingerprint(LAYOUT_210)
+    car_fw = _radar_fw(FW_LEFT)
+    CP = CarInterface.get_params(CAR.KIA_EV6, fingerprint, car_fw, False, False, False)
+    CP.carFw = car_fw
+    CP_SP = CarInterface.get_params_sp(CP, CAR.KIA_EV6, fingerprint, car_fw, False, False, False)
+    setup_interfaces(CarInterface, CP, CP_SP, [{"RadarTracks": radar_tracks}], None, None)
+    return CarInterface.RadarInterface(CP, CP_SP), CP, CP_SP, CarInterface
+
+  def test_track_metadata(self):
+    RD, _, _, _ = self._setup()
+    packer = CANPacker(LAYOUT_210.dbc)
+    target = LAYOUT_210.addrs[4]
+    slot = LAYOUT_210.slots[-1]
+    measured = LAYOUT_210.valid_states[0]
+    for i in range(5):
+      msgs = []
+      for addr in LAYOUT_210.addrs:
+        values = {f'{slot}{LAYOUT_210.state}': measured, f'{slot}LONG_DIST': 30.0, f'{slot}LAT_DIST': -1.5,
+                  f'{slot}REL_SPEED': -2.0, f'{slot}MOTION_STATE': 2, f'{slot}AGE': 42} if addr == target else {}
+        msgs.append(packer.make_can_msg(f"RADAR_TRACK_{addr:x}", 1, values))
+      rr = RD.update([(int(i * 0.05e9), msgs)])
+    self.assertTrue(rr.radarTracksAvailable)
+    self.assertEqual(len(rr.points), 1)
+    pt = rr.points[0]
+    self.assertEqual(pt.motionState, 2)
+    self.assertEqual(pt.sourceAddress, target)
+    self.assertEqual(pt.sourceBus, 1)
+    self.assertEqual(pt.trackAge, 42)
+    self.assertEqual(len(rr.trackSources), 1)
+    src = rr.trackSources[0]
+    self.assertEqual(src.startAddress, LAYOUT_210.addrs.start)
+    self.assertEqual(src.endAddress, LAYOUT_210.addrs.stop - 1)
+    self.assertEqual(src.bus, 1)
+    self.assertEqual(src.trackCount, 1)
+
+  def test_modes_and_switch(self):
+    from opendbc.sunnypilot.car.hyundai.values import RadarType
+    RD, CP, CP_SP, _ = self._setup(radar_tracks=2)
+    self.assertEqual(RD.radar_mode, RadarType.FULL_RADAR)
+    self.assertTrue(RD.use_radar_tracks)
+    self.assertEqual(RD.trigger_msg, LAYOUT_210.addrs[-1])
+    self.assertTrue(RD.set_radar_mode(RadarType.LEAD_ONLY))
+    self.assertEqual(RD.radar_mode, RadarType.LEAD_ONLY)
+    self.assertFalse(RD.use_radar_tracks)
+    self.assertFalse(CP_SP.flags & 2 ** 13)
+    self.assertEqual(RD.trigger_msg, 0x1A0)  # SCC_CONTROL lead from the camera
+    self.assertTrue(RD.set_radar_mode(RadarType.OFF))
+    self.assertIsNone(RD.rcp)
+    self.assertIsNone(RD.update([]))
+    self.assertTrue(RD.set_radar_mode(RadarType.FULL_RADAR))
+    self.assertTrue(RD.use_radar_tracks)
+    self.assertEqual(RD.trigger_msg, LAYOUT_210.addrs[-1])
+
+  def test_off_param_disables_radar(self):
+    from opendbc.sunnypilot.car.hyundai.values import RadarType
+    RD, _, _, _ = self._setup(radar_tracks=0)
+    self.assertEqual(RD.radar_mode, RadarType.OFF)
+    self.assertIsNone(RD.rcp)
+    self.assertFalse(RD.use_radar_tracks)
+
+  def test_lead_param_keeps_camera_lead(self):
+    from opendbc.sunnypilot.car.hyundai.values import RadarType
+    RD, _, _, _ = self._setup(radar_tracks=1)
+    self.assertEqual(RD.radar_mode, RadarType.LEAD_ONLY)
+    self.assertFalse(RD.use_radar_tracks)
+    self.assertEqual(RD.trigger_msg, 0x1A0)
