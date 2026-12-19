@@ -200,7 +200,6 @@ def _ci(cp):
   # this fork's CarInterface takes CarParamsSP alongside CarParams
   return CarInterface(cp, CarInterface.get_non_essential_params_sp(cp, cp.carFingerprint))
 
-
 class TestToyotaLongitudinal(unittest.TestCase):
   """Black-box regression tests for Toyota longitudinal CAN parsing, limits, and standstill/engage safety."""
   def test_can_longitudinal_parsing(self):
