@@ -42,3 +42,4 @@ class HyundaiFlagsSP(IntFlag):
   RADAR_FULL_RADAR = 2 ** 13
   RADAR_DISABLED = 2 ** 14
   RADAR_TRACKS = 2 ** 18
+  RADAR_TRACKS_3A5 = 2 ** 19

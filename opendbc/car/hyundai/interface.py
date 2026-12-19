@@ -10,7 +10,7 @@ from opendbc.car.hyundai.radar_interface import RadarInterface
 
 from opendbc.sunnypilot.car.hyundai.escc import ESCC_MSG
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import get_longitudinal_tune
-from opendbc.sunnypilot.car.hyundai.radar_interface_ext import RADAR_TRACK_LAYOUTS, radar_lat_sign
+from opendbc.sunnypilot.car.hyundai.radar_interface_ext import get_radar_tracks_flags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP, HyundaiSafetyFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -216,6 +216,14 @@ class CarInterface(CarInterfaceBase):
         stock_cp.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CAMERA_SCC.value
         stock_cp.radarUnavailable = False
 
+    # camera SCC long disables no ECU, so a radar that refuses the disable does not block it
+    if stock_cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and stock_cp.flags & HyundaiFlags.CANFD_NO_RADAR_DISABLE:
+      stock_cp.alphaLongitudinalAvailable = True
+      stock_cp.openpilotLongitudinalControl = alpha_long
+      stock_cp.pcmCruise = not alpha_long
+      if alpha_long:
+        stock_cp.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.LONG.value
+
     if ret.flags & HyundaiFlagsSP.CCNC and lka_steering:
       # this needs to be figured out for ccNC cars with an ADAS Driving ECU
       stock_cp.alphaLongitudinalAvailable = False
@@ -241,10 +249,8 @@ class CarInterface(CarInterfaceBase):
     ret.intelligentCruiseButtonManagementAvailable = not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS)
 
     # after the ccNC camera SCC switch above
-    if stock_cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and candidate in RADAR_TRACK_LAYOUTS and radar_lat_sign(car_fw) is not None:
-      layout = RADAR_TRACK_LAYOUTS[candidate]
-      if all(fingerprint[CAN.ACAN].get(addr) == layout.size for addr in layout.addrs):
-        ret.flags |= HyundaiFlagsSP.RADAR_TRACKS.value
+    if stock_cp.flags & HyundaiFlags.CANFD_CAMERA_SCC:
+      ret.flags |= get_radar_tracks_flags(candidate, fingerprint[CAN.ACAN], car_fw)
 
     return ret
 
